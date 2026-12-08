@@ -1,0 +1,2892 @@
+{
+  "info": {
+    "name": "Raízes do Nordeste - API (testes)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Coleção de testes da API Raízes do Nordeste. Execute pelo Collection Runner, na ordem (a ordem importa: cada pasta usa dados criados pelas anteriores).\n\nPré-requisitos: MySQL no ar, API em http://localhost:8080 (endereço fixo nas requisições) e o primeiro administrador inserido (docs/sql/primeiro-admin.sql).\n\nCada execução cria uma unidade, produtos e usuários novos (sufixo {{runId}} nos e-mails), por isso pode ser repetida sem limpar o banco.\n\nVersão mínima: usa apenas o administrador e um cliente criado pela própria coleção."
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "adminEmail",
+      "value": "admin@raizes.com"
+    },
+    {
+      "key": "adminSenha",
+      "value": "Admin@123"
+    },
+    {
+      "key": "senha",
+      "value": "Senha@123"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Auth",
+      "description": "Login, token JWT e rotas protegidas sem credencial válida.",
+      "item": [
+        {
+          "name": "T01 Login válido (admin) → 200",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"runId\", String(Date.now())); [[\"adminEmail\", \"admin@raizes.com\"], [\"adminSenha\", \"Admin@123\"], [\"senha\", \"Senha@123\"]].forEach(([k, v]) => { if (!pm.collectionVariables.get(k)) { pm.collectionVariables.set(k, v); } });"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Token e perfil corretos\", () => { pm.expect(b.accessToken).to.be.a(\"string\").and.not.empty; pm.expect(b.tokenType).to.eql(\"Bearer\"); pm.expect(b.role).to.eql(\"ADMIN\"); });",
+                  "pm.collectionVariables.set(\"adminToken\", b.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/auth/login",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token. Primeiro administrador inserido no banco (docs/sql/primeiro-admin.sql)\n\n**Esperado:** 200 — accessToken, tokenType Bearer e role ADMIN\n\n**Cobre (roteiro, item 8.3):** a) Login válido (token)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"senha\": \"{{adminSenha}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T02 Acesso sem token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 401\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Erro padronizado: codigo NAO_AUTENTICADO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(401); pm.expect(b.codigo).to.eql(\"NAO_AUTENTICADO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token\n\n**Esperado:** 401 — Erro padronizado NAO_AUTENTICADO\n\n**Cobre (roteiro, item 8.3):** a) Acesso sem token (401)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Unidades e Usuários",
+      "description": "Prepara a unidade, os funcionários e os clientes usados nas pastas seguintes e testa o controle de perfis.",
+      "item": [
+        {
+          "name": "T03 Criar unidade (admin) → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"UF normalizada e unidade ativa\", () => { pm.expect(b.uf).to.eql(\"PE\"); pm.expect(b.ativa).to.eql(true); });",
+                  "pm.test(\"Location aponta para o recurso\", () => { pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/unidades/\" + b.id); });",
+                  "pm.collectionVariables.set(\"unidadeId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/unidades",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — uf normalizada para PE, ativa=true e cabeçalho Location",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Raízes Boa Viagem\",\n  \"cidade\": \"Recife\",\n  \"uf\": \"pe\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T04 Cadastro público de cliente → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Cadastro público cria CLIENTE\", () => { pm.expect(b.role).to.eql(\"CLIENTE\"); });",
+                  "pm.test(\"A resposta não expõe senha nem hash\", () => { pm.expect(b).to.not.have.property(\"senha\"); pm.expect(b).to.not.have.property(\"senhaHash\"); });",
+                  "pm.collectionVariables.set(\"clienteId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/auth/register",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token\n\n**Esperado:** 201 — role CLIENTE, sem senha na resposta",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Maria Cliente\",\n  \"email\": \"cliente.{{runId}}@raizes.com\",\n  \"senha\": \"{{senha}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T05 Login cliente → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Recebe token\", () => { pm.expect(b.accessToken).to.be.a(\"string\").and.not.empty; });",
+                  "pm.collectionVariables.set(\"clienteToken\", b.accessToken);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/auth/login",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token\n\n**Esperado:** 200 — accessToken do perfil CLIENTE",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"cliente.{{runId}}@raizes.com\",\n  \"senha\": \"{{senha}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Produtos",
+      "description": "CRUD do catálogo, paginação, exclusão lógica e permissões.",
+      "item": [
+        {
+          "name": "T06 Criar produto 1 → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Produto criado ativo, com o preço informado\", () => { pm.expect(b.ativo).to.eql(true); pm.expect(Number(b.preco)).to.eql(12); });",
+                  "pm.collectionVariables.set(\"produtoId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/produtos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — Produto ativo com preço 12",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Tapioca de queijo coalho\",\n  \"descricao\": \"Tapioca recheada com queijo coalho\",\n  \"categoria\": \"Tapiocas\",\n  \"preco\": 12\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T07 Criar produto 2 → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Produto criado ativo, com o preço informado\", () => { pm.expect(b.ativo).to.eql(true); pm.expect(Number(b.preco)).to.eql(14.5); });",
+                  "pm.collectionVariables.set(\"produto2Id\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/produtos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — Produto ativo com preço 14,50",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Cuscuz recheado\",\n  \"descricao\": \"Cuscuz com carne de sol\",\n  \"categoria\": \"Cuscuz\",\n  \"preco\": 14.5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T08 Listar produtos com paginação → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Paginação respeitada\", () => { pm.expect(b.content).to.be.an(\"array\"); pm.expect(b.content.length).to.be.at.most(3); pm.expect(b.page).to.eql(1); pm.expect(b.limit).to.eql(3); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/produtos?page=1&limit=3",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "3"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token. Rota pública\n\n**Esperado:** 200 — No máximo 3 itens, page=1, limit=3; o produto desativado não aparece"
+          }
+        },
+        {
+          "name": "T09 Campos obrigatórios ausentes e preço negativo → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Erro padronizado: codigo VALIDACAO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(422); pm.expect(b.codigo).to.eql(\"VALIDACAO\"); });",
+                  "pm.test(\"detalhes cita nome\", () => pm.expect(b.detalhes.join(\" \")).to.include(\"nome\"));",
+                  "pm.test(\"detalhes cita preco\", () => { pm.expect(b.detalhes.join(\" \")).to.include(\"preco\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/produtos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 422 — Validação: detalhes cita nome e preco\n\n**Cobre (roteiro, item 8.3):** b) Campo obrigatório ausente (422); b) Tipo ou formato inválido (400/422)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"categoria\": \"Tapiocas\",\n  \"preco\": -5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T10 Cliente tenta criar produto → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 403\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Erro padronizado: codigo ACESSO_NEGADO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(403); pm.expect(b.codigo).to.eql(\"ACESSO_NEGADO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/produtos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 403 — Somente gerente e admin criam produto\n\n**Cobre (roteiro, item 8.3):** a) Perfil sem permissão (403)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nome\": \"Indevido\",\n  \"descricao\": \"x\",\n  \"categoria\": \"x\",\n  \"preco\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T11 Produto inexistente → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Erro padronizado: codigo RECURSO_NAO_ENCONTRADO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(404); pm.expect(b.codigo).to.eql(\"RECURSO_NAO_ENCONTRADO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/produtos/999999",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "produtos",
+                "999999"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token\n\n**Esperado:** 404 — Produto 999999 não existe\n\n**Cobre (roteiro, item 8.3):** c) Produto, unidade ou usuário inexistente (404)"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Cardápio e Estoque",
+      "description": "O que cada unidade vende, preço local, disponibilidade e saldo por unidade.",
+      "item": [
+        {
+          "name": "T12 Adicionar produto 1 ao cardápio → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Preço do catálogo\", () => { pm.expect(Number(b.preco)).to.eql(12); pm.expect(b.disponivel).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/cardapio",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "cardapio"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — preco = 12 (do catálogo), disponivel=true",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"produtoId\": {{produtoId}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T13 Adicionar produto 2 com preço local → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Preço local aplicado\", () => { pm.expect(Number(b.preco)).to.eql(15); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/cardapio",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "cardapio"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — preco = 15 (preço local vence o do catálogo)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"produtoId\": {{produto2Id}},\n  \"precoLocal\": 15\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T14 Cardápio público da unidade → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Itens do cardápio da unidade\", () => { const ids = b.content.map((i) => i.produtoId); pm.expect(ids).to.include(Number(pm.collectionVariables.get(\"produtoId\"))); pm.expect(ids).to.include(Number(pm.collectionVariables.get(\"produto2Id\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/cardapio",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "cardapio"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "**Pré-condição:** Sem token. Rota pública\n\n**Esperado:** 200 — Produtos 1 e 2 no cardápio da unidade"
+          }
+        },
+        {
+          "name": "T15 Entrada de estoque do produto 1 → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Saldo após a entrada\", () => { pm.expect(b.saldoApos).to.eql(100); pm.expect(b.tipo).to.eql(\"ENTRADA\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/movimentacoes",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "movimentacoes"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — saldoApos = 100",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"produtoId\": {{produtoId}},\n  \"tipo\": \"ENTRADA\",\n  \"quantidade\": 100,\n  \"motivo\": \"Estoque inicial\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T16 Entrada de estoque do produto 2 → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Saldo após a entrada\", () => { pm.expect(b.saldoApos).to.eql(100); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/movimentacoes",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "movimentacoes"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — saldoApos = 100",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"produtoId\": {{produto2Id}},\n  \"tipo\": \"ENTRADA\",\n  \"quantidade\": 100,\n  \"motivo\": \"Estoque inicial\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Pedidos",
+      "description": "Criação de pedidos por canal, idempotência, baixa de estoque, consulta e filtros, e regras de validação.",
+      "item": [
+        {
+          "name": "T17 Estoque do produto 2 antes dos pedidos → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Saldo inicial\", () => { pm.expect(b.quantidade).to.eql(100); });",
+                  "pm.collectionVariables.set(\"estoqueAntes\", b.quantidade);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/{{produto2Id}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "{{produto2Id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN. Entrada de 100 unidades já registrada\n\n**Esperado:** 200 — quantidade = 100 (equipe da loja consulta estoque)"
+          }
+        },
+        {
+          "name": "T18 Criar pedido válido (cliente, APP) → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Pedido criado corretamente\", () => { pm.expect(b.status).to.eql(\"AGUARDANDO_PAGAMENTO\"); pm.expect(b.canalPedido).to.eql(\"APP\"); pm.expect(Number(b.total)).to.eql(30); pm.expect(b.itens).to.have.lengthOf(1); pm.expect(Number(b.itens[0].precoUnitario)).to.eql(15); pm.expect(b.clienteId).to.eql(Number(pm.collectionVariables.get(\"clienteId\"))); });",
+                  "pm.test(\"Location aponta para o pedido\", () => { pm.expect(pm.response.headers.get(\"Location\")).to.include(\"/pedidos/\" + b.id); });",
+                  "pm.collectionVariables.set(\"pedidoId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE. Produto 2 no cardápio da unidade com saldo\n\n**Esperado:** 201 — AGUARDANDO_PAGAMENTO, canal APP, total 30 (2 x 15 de preço local), clienteId do próprio cliente\n\n**Cobre (roteiro, item 8.3):** c) Pedido com itens válidos (201)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T19 Estoque baixou 2 unidades → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Baixa de estoque\", () => { pm.expect(b.quantidade).to.eql(Number(pm.collectionVariables.get(\"estoqueAntes\")) - 2); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/{{produto2Id}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "{{produto2Id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — quantidade = antes − 2"
+          }
+        },
+        {
+          "name": "T20 Idempotência: primeira chamada → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"idemPedidoId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "idem-{{runId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — Pedido criado; guarda o id",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T21 Idempotência: repetição devolve o mesmo pedido → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Mesmo pedido da primeira chamada\", () => { pm.expect(b.id).to.eql(Number(pm.collectionVariables.get(\"idemPedidoId\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "idem-{{runId}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE. Chamada anterior com a mesma Idempotency-Key\n\n**Esperado:** 200 — 200 (e não 201) com o mesmo id",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T22 Repetição não baixou o estoque de novo → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Só duas baixas de 2 unidades\", () => { pm.expect(b.quantidade).to.eql(Number(pm.collectionVariables.get(\"estoqueAntes\")) - 4); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/{{produto2Id}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "{{produto2Id}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — quantidade = antes − 4 (e não − 6)"
+          }
+        },
+        {
+          "name": "T23 Venda anônima no totem → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Venda sem identificação\", () => { pm.expect(b.canalPedido).to.eql(\"TOTEM\"); pm.expect(b.clienteId).to.be.null; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 201 — canal TOTEM com clienteId nulo",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"TOTEM\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T24 Filtrar pedidos por canal (TOTEM) → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Filtro por canal\", () => { pm.expect(b.content.length).to.be.at.least(1); pm.expect(b.content.every((p) => p.canalPedido === \"TOTEM\")).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/pedidos?canalPedido=TOTEM&limit=100",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ],
+              "query": [
+                {
+                  "key": "canalPedido",
+                  "value": "TOTEM"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — Todos os itens com canalPedido TOTEM\n\n**Cobre (roteiro, item 8.3):** Filtro de pedidos por canalPedido"
+          }
+        },
+        {
+          "name": "T25 Filtrar por canal e status → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Filtros combinados\", () => { pm.expect(b.content.length).to.be.at.least(1); pm.expect(b.content.every((p) => p.canalPedido === \"APP\" && p.status === \"AGUARDANDO_PAGAMENTO\")).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/pedidos?canalPedido=APP&status=AGUARDANDO_PAGAMENTO&limit=100",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ],
+              "query": [
+                {
+                  "key": "canalPedido",
+                  "value": "APP"
+                },
+                {
+                  "key": "status",
+                  "value": "AGUARDANDO_PAGAMENTO"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — Todos APP e AGUARDANDO_PAGAMENTO\n\n**Cobre (roteiro, item 8.3):** Filtro de pedidos por canalPedido"
+          }
+        },
+        {
+          "name": "T26 Pedido sem canalPedido → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Erro padronizado: codigo VALIDACAO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(422); pm.expect(b.codigo).to.eql(\"VALIDACAO\"); });",
+                  "pm.test(\"detalhes cita canalPedido\", () => pm.expect(b.detalhes.join(\" \")).to.include(\"canalPedido\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 422 — Validação: canalPedido é obrigatório\n\n**Cobre (roteiro, item 8.3):** b) Campo obrigatório ausente (422)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T27 canalPedido inexistente → 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Erro padronizado: codigo CORPO_INVALIDO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(400); pm.expect(b.codigo).to.eql(\"CORPO_INVALIDO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 400 — Valor fora da enumeração\n\n**Cobre (roteiro, item 8.3):** b) Tipo ou formato inválido (400/422)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"DRIVE\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T28 Produto inexistente → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Erro padronizado: codigo RECURSO_NAO_ENCONTRADO\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(404); pm.expect(b.codigo).to.eql(\"RECURSO_NAO_ENCONTRADO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 404 — Produto 999999 não existe\n\n**Cobre (roteiro, item 8.3):** c) Produto, unidade ou usuário inexistente (404)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": 999999,\n      \"quantidade\": 1\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T29 Estoque insuficiente → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Erro padronizado: codigo ESTOQUE_INSUFICIENTE\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(409); pm.expect(b.codigo).to.eql(\"ESTOQUE_INSUFICIENTE\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 409 — Saldo menor que 99; nada é gravado\n\n**Cobre (roteiro, item 8.3):** c) Estoque insuficiente (409)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 99\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Pagamento e Status",
+      "description": "Gateway simulado (aprovado, recusado e indisponível), andamento do pedido e cancelamento com devolução de estoque.",
+      "item": [
+        {
+          "name": "T30 Pagamento recusado → 402",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 402\", () => pm.response.to.have.status(402));",
+                  "pm.test(\"Recusa registrada sem alterar o pedido\", () => { pm.expect(b.status).to.eql(\"RECUSADO\"); pm.expect(b.mensagem).to.be.a(\"string\").and.not.empty; pm.expect(b.statusPedido).to.eql(\"AGUARDANDO_PAGAMENTO\"); pm.expect(b.payload).to.include(\"DECLINED\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE. Pedido AGUARDANDO_PAGAMENTO\n\n**Esperado:** 402 — 402, status RECUSADO, mensagem coerente e pedido continua aguardando pagamento\n\n**Cobre (roteiro, item 8.3):** d) Pagamento recusado com status e mensagem coerentes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"RECUSAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T31 Gateway indisponível (timeout) → 503",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 503\", () => pm.response.to.have.status(503));",
+                  "pm.test(\"Falha do gateway tratada\", () => { pm.expect(b.status).to.eql(\"ERRO\"); pm.expect(b.statusPedido).to.eql(\"AGUARDANDO_PAGAMENTO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 503 — 503, status ERRO e pedido continua aguardando pagamento (permite nova tentativa)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"TIMEOUT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T32 Pagamento aprovado → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Pagamento aprovado atualiza o pedido\", () => { pm.expect(b.status).to.eql(\"APROVADO\"); pm.expect(b.statusPedido).to.eql(\"PAGO\"); pm.expect(Number(b.valor)).to.eql(30); pm.expect(b.referenciaExterna).to.match(/^MOCK-/); pm.expect(b.payload).to.include(\"transactionId\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — 201, status APROVADO, pedido PAGO, payload com transactionId e valor 30\n\n**Cobre (roteiro, item 8.3):** d) Pagamento aprovado atualiza o status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"APROVAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T33 Iniciar o preparo do pedido → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Em preparo\", () => { pm.expect(b.status).to.eql(\"EM_PREPARO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/status",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN. Pedido PAGO\n\n**Esperado:** 200 — status EM_PREPARO",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"EM_PREPARO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T34 Marcar o pedido como pronto → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Pronto\", () => { pm.expect(b.status).to.eql(\"PRONTO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/status",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — status PRONTO",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"PRONTO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T35 Transição inválida (PRONTO para EM_PREPARO) → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Erro padronizado: codigo TRANSICAO_STATUS_INVALIDA\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(409); pm.expect(b.codigo).to.eql(\"TRANSICAO_STATUS_INVALIDA\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/status",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 409 — Não se volta de etapa",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"EM_PREPARO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T36 Entregar o pedido → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Entregue\", () => { pm.expect(b.status).to.eql(\"ENTREGUE\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoId}}/status",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — status ENTREGUE",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ENTREGUE\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T37 Estoque do produto 1 antes do cancelamento → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"estoqueCancel\", b.quantidade);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/{{produtoId}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "{{produtoId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — Guarda o saldo"
+          }
+        },
+        {
+          "name": "T38 Criar pedido para cancelar → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"pedidoCancelId\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — AGUARDANDO_PAGAMENTO",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produtoId}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T39 Pagar o pedido a cancelar → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Pedido pago\", () => { pm.expect(b.statusPedido).to.eql(\"PAGO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoCancelId}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoCancelId}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — Pedido PAGO",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"APROVAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T40 Cancelar pedido pago → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Cancelado\", () => { pm.expect(b.status).to.eql(\"CANCELADO\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoCancelId}}/cancelamento",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoCancelId}}",
+                "cancelamento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 200 — status CANCELADO"
+          }
+        },
+        {
+          "name": "T41 Estoque devolvido após o cancelamento → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Devolução de estoque\", () => { pm.expect(b.quantidade).to.eql(Number(pm.collectionVariables.get(\"estoqueCancel\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/unidades/{{unidadeId}}/estoque/{{produtoId}}",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "unidades",
+                "{{unidadeId}}",
+                "estoque",
+                "{{produtoId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — quantidade igual à de antes do pedido"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Fidelidade e LGPD",
+      "description": "Consentimento, pontos, resgate, cancelamento com estorno de pontos e direitos do titular (acesso, correção e anonimização).",
+      "item": [
+        {
+          "name": "T42 Dar consentimento ao programa → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Consentimento registrado\", () => { pm.expect(b.consentimentoFidelidade).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/fidelidade/consentimento",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "fidelidade",
+                "consentimento"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 200 — consentimentoFidelidade=true"
+          }
+        },
+        {
+          "name": "T43 Criar pedido (fidelidade 1) → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"pedidoF1\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — Total 30",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T44 Pagar pedido (fidelidade 1) → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoF1}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoF1}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — Pedido PAGO; acumula 30 pontos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"APROVAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T45 Pontos acumulados → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Saldo de pontos\", () => { pm.expect(b.saldo).to.eql(30); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/fidelidade/saldo",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "fidelidade",
+                "saldo"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 200 — saldo = 30 (1 ponto por real)"
+          }
+        },
+        {
+          "name": "T46 Criar pedido (fidelidade 2) → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set(\"pedidoF2\", b.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — Total 30",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 2\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T47 Resgatar 10 pontos como desconto → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Desconto aplicado\", () => { pm.expect(Number(b.desconto)).to.eql(1); pm.expect(Number(b.total)).to.eql(29); pm.expect(b.pontosResgatados).to.eql(10); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/fidelidade/resgates",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "fidelidade",
+                "resgates"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 200 — desconto 1,00, total 29 e pontosResgatados 10",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pedidoId\": {{pedidoF2}},\n  \"pontos\": 10\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T48 Pagar pedido com desconto → 201",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Cobrança com desconto\", () => { pm.expect(Number(b.valor)).to.eql(29); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos/{{pedidoF2}}/pagamentos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos",
+                "{{pedidoF2}}",
+                "pagamentos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 201 — valor cobrado 29; acumula 29 pontos",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"simulacao\": \"APROVAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T49 Saldo após resgate e novo acúmulo → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Saldo de pontos\", () => { pm.expect(b.saldo).to.eql(49); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/fidelidade/saldo",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "fidelidade",
+                "saldo"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 200 — saldo = 30 − 10 + 29 = 49"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Auditoria",
+      "description": "Trilha das operações sensíveis. A operação que falha não deixa registro.",
+      "item": [
+        {
+          "name": "T50 Contagem de PEDIDO_CRIADO antes da falha → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set(\"auditoriaAntes\", b.totalElements);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/auditoria?acao=PEDIDO_CRIADO&limit=1",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auditoria"
+              ],
+              "query": [
+                {
+                  "key": "acao",
+                  "value": "PEDIDO_CRIADO"
+                },
+                {
+                  "key": "limit",
+                  "value": "1"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — Guarda totalElements"
+          }
+        },
+        {
+          "name": "T51 Pedido que falha por estoque → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 409\", () => pm.response.to.have.status(409));",
+                  "pm.test(\"Erro padronizado: codigo ESTOQUE_INSUFICIENTE\", () => { pm.expect(b).to.have.property('timestamp'); pm.expect(b).to.have.property('status'); pm.expect(b).to.have.property('codigo'); pm.expect(b).to.have.property('mensagem'); pm.expect(b).to.have.property('caminho'); pm.expect(b).to.have.property('detalhes'); pm.expect(b.status).to.eql(409); pm.expect(b.codigo).to.eql(\"ESTOQUE_INSUFICIENTE\"); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "http://localhost:8080/pedidos",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "pedidos"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{clienteToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como CLIENTE\n\n**Esperado:** 409 — Transação desfeita",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"canalPedido\": \"APP\",\n  \"unidadeId\": {{unidadeId}},\n  \"formaPagamento\": \"MOCK\",\n  \"itens\": [\n    {\n      \"produtoId\": {{produto2Id}},\n      \"quantidade\": 99\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "T52 A falha não gerou registro de auditoria → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Trilha só tem operações concluídas\", () => { pm.expect(b.totalElements).to.eql(Number(pm.collectionVariables.get(\"auditoriaAntes\"))); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/auditoria?acao=PEDIDO_CRIADO&limit=1",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auditoria"
+              ],
+              "query": [
+                {
+                  "key": "acao",
+                  "value": "PEDIDO_CRIADO"
+                },
+                {
+                  "key": "limit",
+                  "value": "1"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN\n\n**Esperado:** 200 — totalElements igual ao de antes\n\n**Cobre (roteiro, item 8.3):** e) Ação sensível gera registro"
+          }
+        },
+        {
+          "name": "T53 Trilha contém as operações sensíveis → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "let b = null; try { b = pm.response.json(); } catch (e) { b = null; }",
+                  "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Registro do pedido criado nesta execução\", () => { pm.expect(b.content.some((a) => a.acao === \"PEDIDO_CRIADO\" && a.entidade === \"Pedido\" && a.entidadeId === Number(pm.collectionVariables.get(\"pedidoId\")))).to.eql(true); });",
+                  "const acoes = new Set(b.content.map((a) => a.acao));",
+                  "[\"PEDIDO_CRIADO\",\"PAGAMENTO_APROVADO\",\"PAGAMENTO_RECUSADO\",\"PAGAMENTO_ERRO\",\"STATUS_ALTERADO\",\"PEDIDO_CANCELADO\",\"ESTOQUE_ENTRADA\",\"CONSENTIMENTO_CONCEDIDO\",\"RESGATE_PONTOS\"].forEach((acao) => pm.test(\"Trilha contém \" + acao, () => pm.expect(acoes.has(acao)).to.eql(true)));",
+                  "pm.test(\"Nenhum dado pessoal em detalhes (sem e-mail)\", () => { pm.expect(b.content.every((a) => !a.detalhes || a.detalhes.indexOf(\"@\") === -1)).to.eql(true); });",
+                  "pm.test(\"Cada registro identifica quem agiu\", () => { pm.expect(b.content.every((a) => typeof a.usuarioId === \"number\")).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8080/auditoria?limit=100",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "8080",
+              "path": [
+                "auditoria"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "**Pré-condição:** Autenticado como ADMIN. Pedidos, pagamentos, estoque, usuários e consentimento já exercitados\n\n**Esperado:** 200 — Registros de pedido, pagamento, status, cancelamento, estoque e fidelidade, sem dado pessoal em detalhes\n\n**Cobre (roteiro, item 8.3):** e) Ação sensível gera registro"
+          }
+        }
+      ]
+    }
+  ]
+}

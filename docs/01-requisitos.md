@@ -31,7 +31,7 @@ GERENTE, ADMIN e o Sistema Externo de Pagamento (gateway, simulado por mock).
 | RF14 | Fidelização: consentimento, saldo, histórico, acúmulo e resgate de pontos | Importante | `/fidelidade/**` | Implementado |
 | RF15 | Perfil do cliente e direito de anonimização (LGPD) | Importante | `/clientes/me` | Implementado |
 | RF16 | Promoções e campanhas | Conceitual | — | Parcial: o resgate de pontos como desconto está implementado; as campanhas segmentadas estão apenas documentadas (seção 4) |
-| RF17 | Auditoria de operações sensíveis | Importante | — | **Não implementado** (seção 5) |
+| RF17 | Auditoria de operações sensíveis | Importante | GET /auditoria | Implementado (básico) |
 | RF18 | Refresh e logout de token | Opcional | — | Não implementado (seção 5) |
 
 ## 3. Requisitos não funcionais
@@ -78,8 +78,4 @@ GERENTE, ADMIN e o Sistema Externo de Pagamento (gateway, simulado por mock).
 
 | Item | Justificativa |
 |---|---|
-| Auditoria dedicada (RF17) | Priorizamos o Fluxo A completo, a segurança e a LGPD dentro do prazo. A rastreabilidade parcial existe nas tabelas de movimentação (estoque com usuário e pedido, pagamentos com referência externa, extrato de pontos). Evolução prevista: tabela `auditoria` com serviço chamado nos pontos sensíveis |
-| Refresh e logout (RF18) | Opcionais no roteiro. O token expira em 1 hora, e desativar o usuário o invalida de imediato (RNF04) |
-| Campanhas segmentadas | Documentadas como regra (RN17), conforme o roteiro permite |
-| Estorno no gateway | O estorno é registrado localmente (`ESTORNADO`). Um provedor real exigiria um método `estornar` na interface do gateway |
-| Comparação do corpo na idempotência | Repetir a chave com itens diferentes devolve o pedido original. Provedores reais costumam rejeitar a divergência |
+| Auditoria ampliada (RF17) | A auditoria básica está implementada. Não são registrados o IP de origem, os logins que falharam nem as leituras de dados pessoais em geral, e a tabela pode ser alterada por quem acessa o banco. Evolução: auditar leituras, registrar logins e proteger a tabela (somente inserção) |

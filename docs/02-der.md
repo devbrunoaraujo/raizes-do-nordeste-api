@@ -120,6 +120,15 @@ erDiagram
         varchar descricao
         datetime criado_em
     }
+        AUDITORIA {
+        bigint id PK
+        bigint usuario_id "referência lógica"
+        varchar acao
+        varchar entidade
+        bigint entidade_id "referência lógica"
+        varchar detalhes "só ids e valores, nunca dado pessoal"
+        datetime criado_em
+    }
 ```
 
 ## Restrições relevantes
@@ -140,5 +149,5 @@ erDiagram
 3. **Preço congelado:** `item_pedido.preco_unitario` preserva o valor da venda, mesmo que o catálogo mude.
 4. **Saldo de pontos derivado:** não existe coluna de saldo. O saldo é a soma de `fidelidade_movimento.pontos`, e o extrato é imutável.
 5. **Cliente do pedido aponta para `usuario`** (e não para `cliente_perfil`), porque a venda precisa funcionar sem perfil de fidelidade.
-6. **Referências lógicas (sem chave estrangeira):** `pedido_id` e `usuario_id` nos movimentos, `criado_por_id` no pedido. Registros históricos não devem impedir a remoção ou anonimização dos dados referenciados.
+6. **Referências lógicas (sem chave estrangeira):** `pedido_id` e `usuario_id` nos movimentos, `criado_por_id` no pedido usuario_id e entidade_id na auditoria. Registros históricos não devem impedir a remoção ou anonimização dos dados referenciados.
 7. **Anonimização:** a conta do cliente é anonimizada, e não apagada. Os pedidos permanecem, mas deixam de identificar a pessoa.
