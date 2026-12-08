@@ -30,16 +30,23 @@ com qual base legal, como o consentimento é registrado e quais controles existe
 | Uso do histórico em campanhas | Mesmas tabelas | Cliente | Promoções e fidelização | I: consentimento |
 | Pontos de fidelidade | `fidelidade_movimento` | Cliente | Programa de fidelização | I: consentimento |
 | Resultado do pagamento | `pagamento` (status, valor, referência externa, payload do gateway) | Cliente | Registrar a cobrança | V: execução de contrato |
+| Trilha de auditoria | `auditoria` (identificador de quem agiu, ação, entidade e ids) | Cliente e funcionário | Segurança, rastreabilidade e prevenção a fraudes | IX: legítimo interesse |
 
 **Dados que a API não coleta nem guarda:** número de cartão, CPF, endereço, telefone,
 geolocalização e endereço IP. O gateway recebe apenas valor, forma de pagamento e identificador do
 pedido, **sem nenhum dado pessoal**.
 
+**A auditoria e os dados pessoais:** o campo `auditoria.detalhes` guarda somente ids, status e
+valores (por exemplo, `canal=APP, unidade=1, total=29.00`), **nunca** nome, e-mail ou senha. A
+tabela liga uma ação ao identificador numérico de quem agiu, sem chave estrangeira, e por isso
+o registro continua existindo, sem identificar a pessoa, depois que a conta é anonimizada.
+
 ```mermaid
 flowchart LR
     Titular["Titular (cliente)"] -->|"cadastro, pedido, consentimento"| API["API Raízes do Nordeste"]
     Equipe["Equipe da unidade"] -->|"consulta pedidos da própria unidade"| API
-    API --> DB[("MySQL: usuário, perfil, pedidos, pontos")]
+    Admin["Administrador"] -->|"gestão de usuários e consulta da auditoria"| API
+    API --> DB[("MySQL: usuário, perfil, pedidos, pontos, auditoria")]
     API -->|"valor, forma e id do pedido (sem dados pessoais)"| GW["Gateway de pagamento (operador)"]
     GW -->|"status e referência"| API
 ```
@@ -54,10 +61,11 @@ em campanhas). Ele é livre, específico e revogável.
 | Como se concede | `POST /fidelidade/consentimento`, ato explícito do próprio cliente autenticado |
 | O que é registrado | `consentimento_fidelidade` (estado atual), `consentimento_em` (data da concessão) e `consentimento_revogado_em` |
 | Revogação | `DELETE /fidelidade/consentimento`, a qualquer momento e com o mesmo esforço da concessão |
-| Idempotência | Repetir a chamada não altera a data original |
+| Idempotência | Repetir a chamada não altera a data original nem gera novo registro de auditoria |
 | Sem consentimento | O cliente compra e paga normalmente. Não acumula nem resgata pontos (resgate: 409 `CONSENTIMENTO_NECESSARIO`) |
 | Após a revogação | Interrompe o acúmulo e o resgate. O histórico de pontos é preservado |
 | Quem pode | Somente o perfil CLIENTE, sobre si mesmo. Nenhuma rota recebe o identificador de outro cliente |
+| Rastro | A concessão e a revogação geram registro de auditoria (`CONSENTIMENTO_CONCEDIDO` e `CONSENTIMENTO_REVOGADO`) |
 | Campanhas (RN17) | Documentadas: usam data de nascimento e frequência, **apenas** de quem consentiu |
 
 **Limitação:** o texto do termo e a sua versão não são armazenados. A prova atual é a data. Evolução:
@@ -91,9 +99,11 @@ histórico da loja e obrigações fiscais.
 | `cliente_perfil.anonimizado_em` | Data da operação |
 | `pedido`, `item_pedido`, `pagamento` | Mantidos, sem identificar mais a pessoa |
 | `fidelidade_movimento` | Mantido, sem identificar mais a pessoa |
+| `auditoria` | Mantida. Guarda só o identificador numérico, que passa a apontar para uma conta anonimizada. A própria anonimização é registrada (`CLIENTE_ANONIMIZADO`) |
 
-Os pedidos de uma mesma conta anonimizada continuam ligados entre si por um identificador interno.
-Se isso configura anonimização plena ou pseudonimização é uma avaliação jurídica.
+Os pedidos e os registros de uma mesma conta anonimizada continuam ligados entre si por um
+identificador interno. Se isso configura anonimização plena ou pseudonimização é uma avaliação
+jurídica.
 
 ## 6. Controles técnicos mínimos
 
@@ -107,8 +117,8 @@ Se isso configura anonimização plena ou pseudonimização é uma avaliação j
 | Sem enumeração de usuários | Login com mensagem única para e-mail inexistente, usuário inativo e senha errada | Implementado |
 | Erros sem detalhes internos | O tratador genérico devolve mensagem neutra. O cliente vê 404 (e não 403) no pedido de outra pessoa | Implementado |
 | Minimização | Dados do cliente em tabela própria. Nenhum dado de cartão. O gateway não recebe dados pessoais | Implementado |
-| Rastreabilidade parcial | Movimentações de estoque com usuário e pedido, extrato de pontos e cada tentativa de pagamento | Parcial |
-| **Logs de acesso a dados sensíveis** | Não existe auditoria dedicada | **Não implementado** |
+| Auditoria das operações sensíveis | Tabela `auditoria` com quem fez o quê: criação de pedido, mudança de status, cancelamento, cada tentativa de pagamento, movimentação manual de estoque, criação e consulta de usuário por ADMIN, consentimento, resgate de pontos e anonimização. O registro entra na transação da operação, e uma operação desfeita não deixa rastro. Consulta restrita a ADMIN (`GET /auditoria`) | Implementado (básico) |
+| Log de acesso a dados sensíveis | Auditados: consulta de usuário por ADMIN, consentimento e anonimização. **Não auditados:** leitura do próprio perfil pelo titular, listagens de pedidos e tentativas de login | Parcial |
 | Estratégia de retenção | Proposta na seção 7. Sem rotina automática | Proposto |
 
 ## 7. Retenção (proposta a validar)
@@ -120,14 +130,15 @@ Se isso configura anonimização plena ou pseudonimização é uma avaliação j
 | Pedidos e pagamentos | 5 anos (referência comum para obrigações fiscais) | A validar com a contabilidade |
 | Extrato de pontos | Enquanto a conta existir. Anonimizado junto com ela | |
 | Registro de consentimento | Enquanto necessário para comprovar | |
+| Trilha de auditoria | 12 meses | A validar com o jurídico. Exige rotina agendada de descarte |
 | Logs de aplicação | 6 meses | A validar com o jurídico |
 
 ## 8. Riscos e lacunas identificados
 
-| # | Risco ou lacuna | Gravidade | Ação |
+| # | Risco ou lacuna | Gravidade | Situação ou ação |
 |---|---|---|---|
-| 1 | Sem auditoria nem log de acesso a dados sensíveis (item mínimo do roteiro) | Alta | Implementar auditoria mínima, ou declarar a lacuna |
-| 2 | O log de violação de integridade grava a mensagem do banco, que pode conter o e-mail (ex.: "Duplicate entry") | Média | Corrigir: logar só a classe da causa (ver abaixo) |
+| 1 | A auditoria não cobre leituras em geral, tentativas de login falhas nem o IP de origem, e a tabela pode ser alterada por quem tem acesso direto ao banco | Média | Ampliar a cobertura e proteger a tabela (somente inserção) |
+| 2 | A mensagem do banco no log de violação de integridade podia conter dado pessoal (ex.: e-mail duplicado) | Média | **Corrigido:** o log registra apenas a classe da causa |
 | 3 | O segredo do JWT tem um valor padrão de desenvolvimento | Média | Em produção, exigir a variável `JWT_SECRET` |
 | 4 | Não existe troca de senha, e o administrador inicial nasce com senha de bootstrap | Média | Endpoint de troca de senha |
 | 5 | Retenção e anonimização automáticas por inatividade | Média | Rotina agendada |
@@ -135,20 +146,38 @@ Se isso configura anonimização plena ou pseudonimização é uma avaliação j
 | 7 | Portabilidade dos dados não implementada | Baixa | Endpoint de exportação |
 | 8 | Plano de resposta a incidentes (art. 48) é processo organizacional, fora do código | Baixa | Documentar na empresa |
 | 9 | A API local usa HTTP | Baixa | Produção atrás de HTTPS (TLS) |
+| 10 | O Swagger (`/swagger-ui.html`) é público no ambiente local | Baixa | Em produção, restringir ou desligar (`springdoc.swagger-ui.enabled=false`) |
 
-## 9. Evidências de teste (IDs do roteiro de testes)
+## 9. Evidências de teste
 
-| Controle | Teste | Resultado esperado |
+Os cenários abaixo estão na coleção Postman mínima (`postman/raizes-do-nordeste.postman_collection.json`),
+com os identificadores do plano de testes (`docs/06-plano-de-testes.md`).
+
+| Controle | Cenário | Resultado esperado |
 |---|---|---|
-| Consentimento e acúmulo | L03 a L06 | Sem consentimento o saldo fica em 0. Depois de consentir, os pontos acumulam |
-| Revogação | L17 | Depois de revogar, novos pedidos não pontuam |
-| Resgate exige consentimento | L18 | 409 `CONSENTIMENTO_NECESSARIO` |
-| Acesso e correção | L21, L22, L23 | 200, 200 e 422 (data futura) |
-| Anonimização | L24 a L26 | 204. Login e token antigo respondem 401 |
-| Sem escalonamento de perfil | U13 | O cadastro público não vira ADMIN |
-| Login sem enumeração | T02 e T03 | 401 com a mesma mensagem |
-| Perfil sem permissão | U11, P10 e C12 | 403 |
-| Privacidade entre clientes | Q09, Q14 | O cliente só vê os próprios pedidos (404 no alheio) |
+| Autenticação com token | T01 | Login válido devolve `accessToken` e o perfil |
+| Acesso sem credencial | T02 | 401 com o erro padronizado |
+| Perfil sem permissão | T10 | Cliente tentando criar produto recebe 403 |
+| Resposta sem senha nem hash | T04 | O cadastro público devolve o usuário sem `senha` e sem `senhaHash` |
+| Consentimento e acúmulo | T42, T45 | Depois de consentir, o pagamento aprovado gera pontos |
+| Resgate de pontos | T47, T49 | Desconto aplicado e saldo coerente |
+| Auditoria só com operações concluídas | T51, T52 | O pedido que falha por estoque não gera registro |
+| Trilha sem dado pessoal | T53 | Os registros de auditoria não contêm e-mail e identificam quem agiu |
+
+Cenários de privacidade que estão na coleção completa e opcional
+(`postman/raizes-do-nordeste-completa.postman_collection.json`):
+
+| Controle | Cenário | Resultado esperado |
+|---|---|---|
+| Login sem enumeração de usuários | T03 | E-mail inexistente devolve a mesma mensagem da senha errada |
+| Cadastro público sem escalonamento de perfil | T20 | O cadastro nunca cria ADMIN |
+| Perfil interno sem permissão | T23 | Gerente tentando criar usuário recebe 403 |
+| Privacidade entre clientes | T61, T64 | O cliente só vê os próprios pedidos (404 no pedido alheio) |
+| Escopo de unidade | T63 | Atendente pedindo outra unidade recebe 403 |
+| Revogação do consentimento | T106, T108 | Depois de revogar, o saldo não cresce com novos pedidos |
+| Resgate exige consentimento | T109 | 409 `CONSENTIMENTO_NECESSARIO` |
+| Acesso do titular | T110 | O cliente consulta os próprios dados, sem senha nem hash |
+| Anonimização | T112 a T115 | 204; login e token antigo respondem 401; nome e e-mail anonimizados |
 
 ## 10. Referências
 

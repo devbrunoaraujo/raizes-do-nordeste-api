@@ -9,7 +9,7 @@ exigidas (Domain, Application, Infrastructure e API) estão mapeadas para os pac
 | Camada exigida | Pacotes | Responsabilidade |
 |---|---|---|
 | **Domain** | `entity`, `enums` | Entidades, regras de negócio que pertencem ao objeto (transição de status, baixa de estoque, cálculo de totais, preço efetivo, consentimento) e valores fixos |
-| **Application** | `service` | Casos de uso: orquestram entidades, repositórios e gateway dentro de uma transação. Aplicam as regras que envolvem mais de um objeto (cardápio + estoque + pedido) |
+| **Application** | `service` | Casos de uso: orquestram entidades, repositórios e gateway dentro de uma transação. Aplicam as regras que envolvem mais de um objeto (cardápio + estoque + pedido) e registram a auditoria das operações sensíveis |
 | **Infrastructure** | `repository`, `gateway`, `security`, `config` | Persistência (Spring Data JPA), integração de pagamento (mock atrás de interface), JWT, BCrypt e configuração |
 | **API** | `controller`, `dto`, `exception` | Rotas HTTP, contratos de request e response, validação de entrada, tratamento global de erros e autorização por rota |
 
@@ -20,21 +20,23 @@ br.com.raizesdonordeste
 ├── RaizesApiApplication
 ├── controller   AuthController, UsuarioController, UnidadeController, ProdutoController,
 │                CardapioController, EstoqueController, PedidoController,
-│                PagamentoController, FidelidadeController, ClienteController
+│                PagamentoController, FidelidadeController, ClienteController,
+│                AuditoriaController
 ├── dto          Requests e Responses (records), ErroResponse, PageResponse
 ├── service      AuthService, UsuarioService, UnidadeService, ProdutoService,
 │                CardapioService, EstoqueService, PedidoService, PagamentoService,
-│                CancelamentoService, FidelidadeService, ClienteService
+│                CancelamentoService, FidelidadeService, ClienteService, AuditoriaService
 ├── entity       Usuario, ClientePerfil, Unidade, Produto, CardapioUnidade, Estoque,
-│                MovimentacaoEstoque, Pedido, ItemPedido, Pagamento, FidelidadeMovimento
+│                MovimentacaoEstoque, Pedido, ItemPedido, Pagamento, FidelidadeMovimento,
+│                Auditoria
 ├── enums        Role, CanalPedido, FormaPagamento, StatusPedido, StatusPagamento,
 │                SimulacaoGateway, TipoMovimentacao, TipoFidelidade
-├── repository   Um JpaRepository por entidade
+├── repository   Um JpaRepository por entidade (os itens de pedido são gravados pelo pedido)
 ├── gateway      PagamentoGateway (interface), PagamentoGatewayMock, SolicitacaoPagamento,
 │                RespostaGateway, GatewayIndisponivelException
 ├── security     SecurityConfig, JwtService, JwtAuthFilter, UsuarioAutenticado
 ├── exception    GlobalExceptionHandler e as exceções de negócio
-└── config       PasswordConfig
+└── config       PasswordConfig, OpenApiConfig
 ```
 
 ## 3. Diagrama de camadas
@@ -51,7 +53,7 @@ flowchart TB
     end
 
     subgraph APP["Application"]
-        Svc["Services<br/>casos de uso e transações"]
+        Svc["Services<br/>casos de uso, transações e auditoria"]
     end
 
     subgraph DOM["Domain"]
@@ -100,16 +102,17 @@ e o caminho de volta passa pelos DTOs. Qualquer exceção sobe até o `GlobalExc
 | 1 | API | `JwtAuthFilter` valida o token e carrega usuário, perfil e unidade |
 | 2 | API | `SecurityConfig` confere se o perfil pode chamar a rota (senão, 403) |
 | 3 | API | `PedidoController` valida o corpo (`@Valid`) e delega |
-| 4 | Application | `PedidoService.criar` orquestra: idempotência, escopo, cardápio, preço, totais e estoque, em **uma transação** |
+| 4 | Application | `PedidoService.criar` orquestra: idempotência, escopo, cardápio, preço, totais, estoque e auditoria, em **uma transação** |
 | 5 | Domain | `Pedido.calcularTotais` e `Estoque.baixar` aplicam as regras do próprio objeto |
-| 6 | Infrastructure | Repositories gravam pedido, itens, saldo e movimentações |
+| 6 | Infrastructure | Repositories gravam pedido, itens, saldo, movimentações e o registro de auditoria |
 | 7 | API | O DTO `PedidoResponse` é devolvido com 201. Uma falha vira o JSON padrão de erro |
 
 ## 5. Dependências entre services
 
 Os services se chamam entre si (e nunca acessam o repositório de outro domínio), e o grafo
 **não tem ciclos**. O `CancelamentoService` existe como caso de uso separado justamente para
-evitar uma dependência circular entre pedido e pagamento.
+evitar uma dependência circular entre pedido e pagamento. O `AuditoriaService` depende apenas do
+próprio repositório e é chamado pelos serviços que executam operações sensíveis.
 
 ```mermaid
 flowchart LR
@@ -133,6 +136,13 @@ flowchart LR
     ClienteService --> UsuarioService
     UsuarioService --> UnidadeService
     AuthService --> JwtService
+    PedidoService --> AuditoriaService
+    CancelamentoService --> AuditoriaService
+    PagamentoService --> AuditoriaService
+    EstoqueService --> AuditoriaService
+    UsuarioService --> AuditoriaService
+    ClienteService --> AuditoriaService
+    FidelidadeService --> AuditoriaService
 ```
 
 ## 6. Padrões de projeto e decisões arquiteturais
@@ -150,10 +160,11 @@ flowchart LR
 | **Injeção por construtor** | `@RequiredArgsConstructor` | Dependências explícitas, imutáveis e fáceis de simular em testes |
 | **Bloqueio otimista** | `@Version` em `Estoque` | Colisões raras (a loja tem muitos produtos). O segundo a gravar recebe 409 |
 | **Bloqueio pessimista** | Pedido e perfil de fidelidade | Cobrança dupla e gasto duplo de pontos não podem ser tolerados, então as operações entram em fila (ordem fixa de bloqueios, sem deadlock) |
+| **Auditoria transacional** | `AuditoriaService` | O registro entra na transação da operação: se a operação for desfeita, o registro também é. A trilha só contém o que de fato aconteceu |
 | **Negar por padrão** | `SecurityConfig` | Toda rota nova nasce protegida (`anyRequest().authenticated()`) |
 | **Perfil sempre atual** | `JwtAuthFilter` | O perfil e a unidade vêm do banco a cada requisição, e não do token |
 
-## 7. Limitações conhecidas da arquitetura
+## 7. Limitações conhecidas
 
 Registradas por honestidade técnica, com a evolução prevista:
 
@@ -163,7 +174,7 @@ Registradas por honestidade técnica, com a evolução prevista:
 | Services dependem de `UsuarioAutenticado` (pacote `security`) | A camada de aplicação conhece um tipo da infraestrutura | Mover o tipo para o domínio ou criar uma porta de "usuário atual" |
 | Services usam diretamente as interfaces de repositório | Não há inversão de dependência para a persistência (só para o gateway) | Portas e adaptadores para os repositórios |
 | DTOs `de(entidade)` | A camada de API conhece as entidades | Mapeadores dedicados |
-| Auditoria dedicada ausente | Rastreabilidade parcial nas tabelas de movimentação | Serviço de auditoria chamado nos pontos sensíveis |
+| Auditoria básica | Registra operações sensíveis, mas não o IP, os logins que falharam nem as leituras em geral. A tabela pode ser alterada por quem tem acesso direto ao banco | Auditar leituras de dados pessoais e proteger a tabela (somente inserção) |
 
 ---
 
@@ -272,6 +283,15 @@ classDiagram
         -String descricao
         -LocalDateTime criadoEm
     }
+    class Auditoria {
+        -Long id
+        -Long usuarioId
+        -String acao
+        -String entidade
+        -Long entidadeId
+        -String detalhes
+        -LocalDateTime criadoEm
+    }
 
     class Role {
         <<enumeration>>
@@ -341,6 +361,7 @@ classDiagram
     FidelidadeMovimento "*" --> "1" ClientePerfil : extrato
     Pedido ..> FidelidadeMovimento : pedidoId, referência lógica
     Pedido ..> MovimentacaoEstoque : pedidoId, referência lógica
+    Auditoria ..> Usuario : usuarioId, referência lógica
 
     Usuario --> Role
     Pedido --> CanalPedido
@@ -355,8 +376,9 @@ classDiagram
 
 - **Losango cheio (`*--`):** composição. `ItemPedido` não existe fora do `Pedido`, e o pedido tem ao menos um item.
 - **Seta cheia:** associação com chave estrangeira no banco.
-- **Seta pontilhada:** referência lógica (um identificador numérico, sem chave estrangeira), usada em registros históricos que precisam sobreviver à remoção do que referenciam.
+- **Seta pontilhada:** referência lógica (um identificador numérico, sem chave estrangeira), usada em registros históricos e na auditoria, que precisam sobreviver à remoção ou à anonimização do que referenciam.
 - **Métodos:** são as regras de negócio que vivem no domínio. Quem muda o saldo do estoque só pode usar `baixar` e `repor`, e quem muda o status do pedido só pode usar `avancarPara`.
+- **`Auditoria`:** não tem métodos de domínio. É gravada apenas pelo `AuditoriaService`, que registra ids e valores, nunca dados pessoais.
 
 ## 9. Gateway de pagamento (Adapter)
 

@@ -34,6 +34,7 @@ flowchart LR
         UC16(["UC16 Consultar saldo e histórico de pontos"])
         UC17(["UC17 Resgatar pontos"])
         UC18(["UC18 Gerir dados pessoais e anonimizar"])
+        UC19(["UC19 Consultar auditoria"])
     end
 
     Cliente --- UC01
@@ -73,6 +74,7 @@ flowchart LR
     Admin --- UC04
     Admin --- UC05
     Admin --- UC10
+    Admin --- UC19
 
     UC11 --- Gateway
 ```
@@ -109,7 +111,7 @@ flowchart LR
 | UC16 | Consultar saldo e histórico de pontos | Cliente | `GET /fidelidade/saldo`, `GET /fidelidade/historico` | RF14 |
 | UC17 | Resgatar pontos | Cliente | `POST /fidelidade/resgates` | RF14 |
 | UC18 | Gerir dados pessoais e anonimizar | Cliente | `GET/PUT/DELETE /clientes/me` | RF15 |
-
+| UC19 | Consultar auditoria | Administrador | GET /auditoria | RF17 |
 ## 3. Máquina de estados do pedido
 
 ```mermaid
@@ -163,7 +165,7 @@ retornam 409 `TRANSICAO_STATUS_INVALIDA`.
 7. O sistema congela o preço de cada item (preço local da unidade, senão o do catálogo) e calcula subtotal e total.
 8. O sistema grava o pedido e os itens com status `AGUARDANDO_PAGAMENTO`.
 9. O sistema baixa o estoque de cada item e registra uma movimentação de `SAIDA` ligada ao pedido.
-10. O sistema confirma a transação e responde **201** com o pedido e o header `Location`.
+10. O sistema registra a operação na trilha de auditoria (PEDIDO_CRIADO), confirma a transação e responde 201….
 
 **Parte 2 (opcional): resgatar pontos** (`POST /fidelidade/resgates`)
 
