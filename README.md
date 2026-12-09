@@ -20,12 +20,16 @@ API REST da rede de lanchonetes nordestinas **Raízes do Nordeste**, que atende 
 
 | Ferramenta | Versão |
 |---|---|
-| JDK | 21 |
+| JDK | 21 (com JAVA_HOME configurado) |
 | Docker e Docker Compose | Qualquer versão recente (sobe o MySQL 8.0) |
 | Maven | Não precisa instalar: o projeto traz o Maven Wrapper (`mvnw`) |
 | Postman | Opcional (para a coleção de testes) |
 
 As dependências (Spring Web, Data JPA, Validation, Security, jjwt, springdoc, driver MySQL e Lombok) são baixadas pelo Maven na primeira execução.
+
+> O terminal precisa enxergar o JDK 21: `java -version` deve mostrar a versão 21 e a variável `JAVA_HOME` deve apontar
+> para a pasta raiz do JDK (não para `bin`). No Windows (PowerShell):
+> `$env:JAVA_HOME = "C:\Program Files\Java\jdk-21"` e `$env:Path = "$env:JAVA_HOME\bin;$env:Path"`.
 
 ## Como executar
 
@@ -172,3 +176,4 @@ postman/         coleção de testes
 | Postman: "No response" em todas as requisições | A coleção foi copiada para outra coleção ou o endereço está errado. Importe o arquivo como coleção nova e use o Postman Desktop |
 | Postman: o login funciona, mas o resto dá 401 | Há um *Environment* selecionado com tokens antigos. Escolha **No Environment** |
 | Postman: falhas em cadeia depois de uma falha | Os ids e tokens dependem das requisições anteriores. Corrija a primeira que falhou |
+| `JAVA_HOME environment variable is not defined correctly` | O terminal não enxerga o JDK 21. Defina o `JAVA_HOME` para a pasta raiz do JDK (veja Requisitos) |
